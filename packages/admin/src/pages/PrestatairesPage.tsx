@@ -15,6 +15,15 @@ function PrestataireForm({ p, onSaved }: { p: Prestataire | null; onSaved: () =>
   async function save(): Promise<boolean> {
     if (!nom) { setError('La raison sociale est obligatoire.'); return false }
     const payload = { raison_sociale: nom, email_contact: email || null, telephone: tel || null }
+
+    // Vérifier doublon (insensible à la casse), sauf si on modifie le prestataire lui-même
+    const { data: existing } = await sb
+      .from('prestataires')
+      .select('id')
+      .ilike('raison_sociale', nom.trim())
+    const duplicate = (existing ?? []).find(e => e.id !== p?.id)
+    if (duplicate) { setError(`Un prestataire avec ce nom existe déjà.`); return false }
+
     const { error } = p
       ? await sb.from('prestataires').update(payload).eq('id', p.id)
       : await sb.from('prestataires').insert(payload)
