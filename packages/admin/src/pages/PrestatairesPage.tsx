@@ -4,7 +4,7 @@ import { Modal } from '../components/ui/Modal'
 import { Alert } from '../components/ui/Alert'
 import { DataTable } from '../components/ui/DataTable'
 import { ExportButton } from '../components/ui/ExportButton'
-import type { Prestataire, PrestataireContact, User } from '../types'
+import type { Prestataire, User } from '../types'
 
 function PrestataireForm({ p, onSaved }: { p: Prestataire | null; onSaved: () => void }) {
   const [nom, setNom] = useState(p?.raison_sociale ?? '')
@@ -72,7 +72,7 @@ function ContactsModal({ prestataire, onClose }: { prestataire: Prestataire; onC
       map.set(u.id, { user_id: u.id, nom: u.nom, prenom: u.prenom, email: u.email, contactId: c.id, inEvents: false })
     }
     for (const ue of ues ?? []) {
-      const u = ue.users as { id: string; nom: string; prenom: string; email: string } | null
+      const u = ue.users as unknown as { id: string; nom: string; prenom: string; email: string } | null
       if (!u) continue
       const existing = map.get(u.id)
       if (existing) { existing.inEvents = true }
