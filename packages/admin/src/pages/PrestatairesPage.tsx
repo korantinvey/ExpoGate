@@ -42,39 +42,67 @@ function PrestataireForm({ p, onSaved }: { p: Prestataire | null; onSaved: () =>
   )
 }
 
+type MergedContact = {
+  user_id: string
+  nom: string
+  prenom: string
+  email: string
+  contactId?: string  // présent si dans prestataire_contacts (annuaire)
+  inEvents: boolean   // présent si dans user_evenements
+}
+
 function ContactsModal({ prestataire, onClose }: { prestataire: Prestataire; onClose: () => void }) {
   const [allUsers, setAllUsers] = useState<User[]>([])
-  const [contacts, setContacts] = useState<PrestataireContact[]>([])
+  const [merged, setMerged] = useState<MergedContact[]>([])
   const [selectedUser, setSelectedUser] = useState('')
   const [error, setError] = useState('')
 
   async function load() {
-    const [{ data: users }, { data: ctcts }] = await Promise.all([
+    const [{ data: users }, { data: ctcts }, { data: ues }] = await Promise.all([
       sb.from('users').select('*').order('nom'),
       sb.from('prestataire_contacts').select('*, users(id, nom, prenom, email)').eq('prestataire_id', prestataire.id),
+      sb.from('user_evenements').select('user_id, users(id, nom, prenom, email)').eq('prestataire_id', prestataire.id),
     ])
+
+    const map = new Map<string, MergedContact>()
+
+    for (const c of ctcts ?? []) {
+      const u = c.users as { id: string; nom: string; prenom: string; email: string } | null
+      if (!u) continue
+      map.set(u.id, { user_id: u.id, nom: u.nom, prenom: u.prenom, email: u.email, contactId: c.id, inEvents: false })
+    }
+    for (const ue of ues ?? []) {
+      const u = ue.users as { id: string; nom: string; prenom: string; email: string } | null
+      if (!u) continue
+      const existing = map.get(u.id)
+      if (existing) { existing.inEvents = true }
+      else { map.set(u.id, { user_id: u.id, nom: u.nom, prenom: u.prenom, email: u.email, inEvents: true }) }
+    }
+
+    const list = [...map.values()].sort((a, b) => a.nom.localeCompare(b.nom, 'fr'))
+    setMerged(list)
     setAllUsers(users ?? [])
-    setContacts(ctcts ?? [])
-    const existingIds = new Set((ctcts ?? []).map((c: PrestataireContact) => c.user_id))
+
+    const existingIds = new Set(list.map(m => m.user_id))
     const first = (users ?? []).find(u => !existingIds.has(u.id))
     setSelectedUser(first?.id ?? '')
   }
 
   useEffect(() => { load() }, [])
 
-  const contactIds = new Set(contacts.map(c => c.user_id))
-  const available = allUsers.filter(u => !contactIds.has(u.id))
+  const existingIds = new Set(merged.map(m => m.user_id))
+  const available = allUsers.filter(u => !existingIds.has(u.id))
 
   async function add(): Promise<boolean> {
     if (!selectedUser) return true
     const { error } = await sb.from('prestataire_contacts').insert({ user_id: selectedUser, prestataire_id: prestataire.id })
     if (error) { setError(error.message); return false }
     await load()
-    return false // stay open
+    return false
   }
 
   async function remove(contactId: string) {
-    if (!confirm('Retirer cet intervenant ?')) return
+    if (!confirm('Retirer cet intervenant de l\'annuaire ?')) return
     await sb.from('prestataire_contacts').delete().eq('id', contactId)
     load()
   }
@@ -83,17 +111,26 @@ function ContactsModal({ prestataire, onClose }: { prestataire: Prestataire; onC
     <Modal title={`Intervenants — ${prestataire.raison_sociale}`} confirmLabel={available.length ? 'Ajouter' : 'Fermer'} onClose={onClose} onConfirm={add}>
       <Alert message={error} />
       <p className="text-muted" style={{ marginBottom: 16 }}>
-        Ces personnes constituent l'annuaire de la société. Elles pourront ensuite être assignées sur un événement.
+        Annuaire global de la société + membres assignés sur des événements.
       </p>
-      {contacts.length > 0 ? (
-        <table style={{ marginBottom: 20 }}>
-          <thead><tr><th>Nom</th><th>Email</th><th></th></tr></thead>
+      {merged.length > 0 ? (
+        <table style={{ marginBottom: 20, width: '100%' }}>
+          <thead><tr><th>Nom</th><th>Email</th><th>Source</th><th></th></tr></thead>
           <tbody>
-            {contacts.map(c => (
-              <tr key={c.id}>
-                <td>{c.users?.prenom} {c.users?.nom}</td>
-                <td>{c.users?.email}</td>
-                <td><button className="btn btn-danger btn-sm" onClick={() => remove(c.id)}>Retirer</button></td>
+            {merged.map(m => (
+              <tr key={m.user_id}>
+                <td>{m.prenom} {m.nom}</td>
+                <td>{m.email}</td>
+                <td style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                  {m.contactId && <span style={{ marginRight: 4 }}>Annuaire</span>}
+                  {m.inEvents && <span>Événement{m.contactId ? '' : ''}</span>}
+                </td>
+                <td>
+                  {m.contactId
+                    ? <button className="btn btn-danger btn-sm" onClick={() => remove(m.contactId!)}>Retirer</button>
+                    : <span className="text-muted" style={{ fontSize: 11 }}>—</span>
+                  }
+                </td>
               </tr>
             ))}
           </tbody>
@@ -103,7 +140,7 @@ function ContactsModal({ prestataire, onClose }: { prestataire: Prestataire; onC
       )}
       {available.length > 0 && (
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 16 }}>
-          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Ajouter un intervenant</div>
+          <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 12 }}>Ajouter à l'annuaire</div>
           <div className="form-group">
             <label>Utilisateur</label>
             <select value={selectedUser} onChange={e => setSelectedUser(e.target.value)}>
